@@ -55,6 +55,14 @@ fn media_cmd(cmd: String) {
 }
 
 #[tauri::command]
+fn media_seek(sec: f64) {
+    #[cfg(windows)]
+    media::seek(sec);
+    #[cfg(not(windows))]
+    let _ = sec;
+}
+
+#[tauri::command]
 fn platform() -> &'static str {
     if cfg!(windows) { "windows" } else { "linux" }
 }
@@ -428,7 +436,7 @@ fn main() {
         .manage(HiddenByFs(AtomicBool::new(false)))
         .manage(Sys(Mutex::new(sysinfo::System::new())))
         .invoke_handler(tauri::generate_handler![
-            set_hit_regions, quit_app, media_cmd, platform, set_layer, wall_active, get_wallpaper,
+            set_hit_regions, quit_app, media_cmd, media_seek, platform, set_layer, wall_active, get_wallpaper,
             set_autohide, next_monitor, focus_main, list_apps, app_icon, launch_app, system_stats, steam_games, steam_art
         ])
         .setup(move |app| {

@@ -1,12 +1,6 @@
-# VITRUM для Windows 11 — версия 0.3
+# VITRUM для Windows 11 — версия 0.2
 
 Одна программа (`vitrum.exe`): остров, ambient-обои за значками, плеер, лаунчер Porta и виджеты Fabrica.
-
-## Скачать
-- [Установщик для Windows (VITRUM_0.3.0_x64-setup.exe)](download/VITRUM_0.3.0_x64-setup.exe)
-- [Портативная версия (zip)](download/VITRUM_0.3.0_windows_portable.zip)
-
-Установщик не подписан: если появится SmartScreen, нажмите «Подробнее → Выполнить в любом случае».
 
 ## Что умеет
 - **Остров (Insula)** вверху экрана: покой → музыка → панель. Трек из Spotify/браузера (медиасессии Windows), кнопки ⏮ ⏯ ⏭.
