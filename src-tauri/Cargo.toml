@@ -1,6 +1,6 @@
 [package]
 name = "vitrum"
-version = "0.4.1"
+version = "0.5.0"
 description = "VITRUM — живой остров и ambient-визуализатор для рабочего стола"
 edition = "2021"
 

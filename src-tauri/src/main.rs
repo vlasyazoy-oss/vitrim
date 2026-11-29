@@ -258,6 +258,7 @@ fn ensure_wall(app: &AppHandle) -> bool {
     if app.get_webview_window("wall").is_none() {
         let b = WebviewWindowBuilder::new(app, "wall", WebviewUrl::App("index.html".into()))
             .title("VITRUM Aether")
+            .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required")
             .decorations(false)
             .skip_taskbar(true)
             .resizable(false)
