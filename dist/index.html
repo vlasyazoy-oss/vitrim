@@ -32,7 +32,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .track::before{content:"";position:absolute;left:0;right:0;top:-9px;bottom:-9px}
 .track>i::after{content:"";position:absolute;right:-7px;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.4);transform:scale(0);transition:transform .15s}
 .track:hover>i::after,.track.drag>i::after{transform:scale(1)}.track.drag>i{transition:none}
-.track.off{opacity:.35;cursor:default}
+.track.off{visibility:hidden;height:0;margin-top:4px!important}.noseek #tcur,.noseek #tdur{visibility:hidden}
 #forma h3{cursor:pointer}
 .btn{padding:8px 14px;border-radius:12px;font-size:13px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);transition:background .2s}
 .btn:hover{background:rgba(255,255,255,.12)}.btn.on{background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1px var(--acc)}
@@ -309,7 +309,7 @@ function playTrack(i){if(i<0||i>=tracks.length)return;ensureCtx();ctx.resume();i
  info(tracks[i].name,'Cella · локальный файл');setActive('sFiles');renderTracks();
  const tr=tracks[i];if(tr.art!==undefined)setCover(tr.art);else fileArt(tr.file).then(u=>{tr.art=u;if(tracks[cur]===tr)setCover(u)})}
 au.addEventListener('ended',()=>{if(cur+1<tracks.length)playTrack(cur+1);else{playing=false;uiPlaying()}});
-au.addEventListener('timeupdate',()=>{if(srcKind!=='file'||seekDrag)return;$('seek').classList.remove('off');const d=au.duration||0;$('seekf').style.width=(d?au.currentTime/d*100:0)+'%';$('tcur').textContent=fmt(au.currentTime);$('tdur').textContent=fmt(d)});
+au.addEventListener('timeupdate',()=>{if(srcKind!=='file'||seekDrag)return;$('seek').classList.remove('off');document.body.classList.remove('noseek');const d=au.duration||0;$('seekf').style.width=(d?au.currentTime/d*100:0)+'%';$('tcur').textContent=fmt(au.currentTime);$('tdur').textContent=fmt(d)});
 async function startSystem(){ensureCtx();try{const st=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});const a=st.getAudioTracks();if(!a.length){st.getTracks().forEach(t=>t.stop());toast('Звука нет. В окне выбора отметьте «Передавать звук» (вкладка или весь экран).',6000);return}
  stopAll();ctx.resume();srcKind='sys';setMonitor(false);const s=ctx.createMediaStreamSource(new MediaStream(a));s.connect(bus);playing=true;stopSrc=()=>{try{s.disconnect()}catch(e){}st.getTracks().forEach(t=>t.stop())};a[0].addEventListener('ended',()=>{if(srcKind==='sys'){stopAll();uiPlaying();info('Тишина','')}});
  info('Звук системы','всё, что играет на ПК / во вкладке');setActive('sSys');uiPlaying()}catch(e){toast('Захват отменён: '+(e.message||e.name))}}
@@ -329,7 +329,7 @@ addEventListener('mousemove',e=>{if(!seekDrag)return;seekDrag.f=seekAt(e);seekSh
 addEventListener('mouseup',()=>{if(!seekDrag)return;const t=seekDrag.f*seekDrag.dur;$('seek').classList.remove('drag');
  if(srcKind==='file')au.currentTime=t;else if(nativeMedia){TAURI.core.invoke('media_seek',{sec:t});nativeMedia.pos=t;nativeMedia.pos_at=Date.now()/1000}seekDrag=null});
 $('seek').onclick=e=>e.stopPropagation();
-setInterval(()=>{if(seekDrag||srcKind==='file')return;const si=seekInfo();$('seek').classList.toggle('off',!si.ok||!si.dur);if(srcKind==='none')seekShow(si.pos,si.dur)},250);
+setInterval(()=>{if(seekDrag||srcKind==='file')return;const si=seekInfo();$('seek').classList.toggle('off',!si.ok||!si.dur);document.body.classList.toggle('noseek',!si.ok||!si.dur);if(srcKind==='none')seekShow(si.pos,si.dur)},250);
 $('sDemo').onclick=e=>{e.stopPropagation();startDemo()};$('sSys').onclick=e=>{e.stopPropagation();if(NATIVE){stopAll();srcKind='none';uiPlaying();toast('Захват звука системы включён всегда (WASAPI)');if(nativeMedia)TAURI.event.emit('media',nativeMedia);return}startSystem()};$('sMic').onclick=e=>{e.stopPropagation();startMic()};
 $('sFiles').onclick=e=>{e.stopPropagation();$('fileIn').click()};$('fileIn').onchange=e=>{addFiles(e.target.files);e.target.value=''};
 $('sFolder').onclick=async e=>{e.stopPropagation();if(window.showDirectoryPicker){try{const dir=await showDirectoryPicker();const out=[];(async function walk(d,depth){for await(const [n,h] of d.entries()){if(h.kind==='file'&&/\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(n))out.push(await h.getFile());else if(h.kind==='directory'&&depth<3)await walk(h,depth+1)}})(dir,0).then(()=>addFiles(out.sort((a,b)=>a.name.localeCompare(b.name))))}catch(err){}}else $('dirIn').click()};

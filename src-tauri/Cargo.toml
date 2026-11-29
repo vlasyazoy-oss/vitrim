@@ -1,6 +1,6 @@
 [package]
 name = "vitrum"
-version = "0.4.0"
+version = "0.4.1"
 description = "VITRUM — живой остров и ambient-визуализатор для рабочего стола"
 edition = "2021"
 
@@ -19,7 +19,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = ["Media_Control", "Foundation", "Storage_Streams", "Win32_System_WinRT"] }
+windows = { version = "0.58", features = ["Media_Control", "Foundation", "Storage_Streams", "Web_Http", "Win32_System_WinRT"] }
 win62 = { package = "windows", version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_Storage_FileSystem", "Win32_System_Registry"] }
 
 [profile.release]
