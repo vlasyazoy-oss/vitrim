@@ -7,6 +7,8 @@ mod launcher;
 mod steam;
 #[cfg(windows)]
 mod media;
+#[cfg(windows)]
+mod notify;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -31,6 +33,7 @@ struct AutoHide(AtomicBool);
 /// Мы сами спрятали остров из-за полноэкранного окна.
 struct HiddenByFs(AtomicBool);
 struct Sys(Mutex<sysinfo::System>);
+struct Net(Mutex<(sysinfo::Networks, std::time::Instant)>);
 
 #[tauri::command]
 fn set_hit_regions(state: tauri::State<'_, Hit>, regions: Vec<[f64; 4]>) {
@@ -60,6 +63,62 @@ fn media_seek(sec: f64) {
     media::seek(sec);
     #[cfg(not(windows))]
     let _ = sec;
+}
+
+#[tauri::command]
+fn media_select(id: String) {
+    #[cfg(windows)]
+    media::select(id);
+    #[cfg(not(windows))]
+    let _ = id;
+}
+
+#[tauri::command]
+fn media_no_web(key: String) {
+    #[cfg(windows)]
+    media::no_web_art(key);
+    #[cfg(not(windows))]
+    let _ = key;
+}
+
+/// Поиск файлов по имени в папках пользователя (для Porta).
+#[tauri::command]
+async fn search_files(q: String) -> Vec<(String, String)> {
+    let q = q.trim().to_lowercase();
+    if q.chars().count() < 2 {
+        return vec![];
+    }
+    let mut roots = vec![];
+    if let Ok(h) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        for d in ["Desktop", "Documents", "Downloads", "Music", "Videos", "Pictures", "OneDrive\\Desktop", "OneDrive\\Documents", "Рабочий стол"] {
+            roots.push(std::path::Path::new(&h).join(d));
+        }
+    }
+    let mut out = vec![];
+    let mut stack: Vec<(std::path::PathBuf, u32)> = roots.into_iter().filter(|p| p.is_dir()).map(|p| (p, 0)).collect();
+    let mut seen = 0u32;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > 60_000 || out.len() >= 40 {
+                return out;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name.eq_ignore_ascii_case("node_modules") || name.eq_ignore_ascii_case("desktop.ini") {
+                continue;
+            }
+            let path = e.path();
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if name.to_lowercase().contains(&q) {
+                out.push((name.clone(), path.to_string_lossy().to_string()));
+            }
+            if is_dir && depth < 4 {
+                stack.push((path, depth + 1));
+            }
+        }
+    }
+    out
 }
 
 #[tauri::command]
@@ -149,14 +208,32 @@ struct Stats {
     cpu: f32,
     mem_used: u64,
     mem_total: u64,
+    /// Сеть, байт в секунду.
+    net_rx: f64,
+    net_tx: f64,
 }
 
 #[tauri::command]
-fn system_stats(state: tauri::State<'_, Sys>) -> Stats {
+fn system_stats(state: tauri::State<'_, Sys>, net: tauri::State<'_, Net>) -> Stats {
     let mut s = state.0.lock().unwrap();
     s.refresh_cpu_usage();
     s.refresh_memory();
-    Stats { cpu: s.global_cpu_usage(), mem_used: s.used_memory(), mem_total: s.total_memory() }
+    let mut n = net.0.lock().unwrap();
+    let dt = n.1.elapsed().as_secs_f64().max(0.2);
+    n.0.refresh();
+    n.1 = std::time::Instant::now();
+    let (mut rx, mut tx) = (0u64, 0u64);
+    for (_, d) in n.0.iter() {
+        rx += d.received();
+        tx += d.transmitted();
+    }
+    Stats {
+        cpu: s.global_cpu_usage(),
+        mem_used: s.used_memory(),
+        mem_total: s.total_memory(),
+        net_rx: rx as f64 / dt,
+        net_tx: tx as f64 / dt,
+    }
 }
 
 // ---------------------------------------------------------------- мониторы
@@ -175,8 +252,28 @@ fn monitor_file(app: &AppHandle) -> Option<std::path::PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("monitor.txt"))
 }
 
+/// Файл хранит «номер|имя|x|y». Ищем монитор по имени и положению — номера в Windows могут меняться.
 fn load_monitor(app: &AppHandle) -> Option<usize> {
-    std::fs::read_to_string(monitor_file(app)?).ok()?.trim().parse().ok()
+    let txt = std::fs::read_to_string(monitor_file(app)?).ok()?;
+    let parts: Vec<&str> = txt.trim().split('|').collect();
+    let idx: Option<usize> = parts.first().and_then(|v| v.parse().ok());
+    if parts.len() >= 4 {
+        if let Some(w) = app.get_webview_window("main") {
+            let mons = w.available_monitors().unwrap_or_default();
+            let (x, y): (i32, i32) = (parts[2].parse().unwrap_or(i32::MIN), parts[3].parse().unwrap_or(i32::MIN));
+            let name = parts[1];
+            if let Some(i) = mons.iter().position(|m| m.name().map(|n| n.as_str()) == Some(name) && m.position().x == x && m.position().y == y) {
+                return Some(i);
+            }
+            if let Some(i) = mons.iter().position(|m| m.name().map(|n| n.as_str()) == Some(name)) {
+                return Some(i);
+            }
+            if let Some(i) = mons.iter().position(|m| m.position().x == x && m.position().y == y) {
+                return Some(i);
+            }
+        }
+    }
+    idx
 }
 
 fn save_monitor(app: &AppHandle, idx: usize) {
@@ -184,7 +281,11 @@ fn save_monitor(app: &AppHandle, idx: usize) {
         if let Some(d) = f.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(f, idx.to_string());
+        let mut line = idx.to_string();
+        if let Some(m) = app.get_webview_window("main").and_then(|w| w.available_monitors().ok()).and_then(|v| v.get(idx).cloned()) {
+            line = format!("{}|{}|{}|{}", idx, m.name().cloned().unwrap_or_default(), m.position().x, m.position().y);
+        }
+        let _ = std::fs::write(f, line);
     }
 }
 
@@ -436,8 +537,9 @@ fn main() {
         .manage(AutoHide(AtomicBool::new(true)))
         .manage(HiddenByFs(AtomicBool::new(false)))
         .manage(Sys(Mutex::new(sysinfo::System::new())))
+        .manage(Net(Mutex::new((sysinfo::Networks::new_with_refreshed_list(), std::time::Instant::now()))))
         .invoke_handler(tauri::generate_handler![
-            set_hit_regions, quit_app, media_cmd, media_seek, platform, set_layer, wall_active, get_wallpaper,
+            set_hit_regions, quit_app, media_cmd, media_seek, media_select, media_no_web, search_files, platform, set_layer, wall_active, get_wallpaper,
             set_autohide, next_monitor, focus_main, list_apps, app_icon, launch_app, system_stats, steam_games, steam_art
         ])
         .setup(move |app| {
@@ -453,7 +555,7 @@ fn main() {
                 let arg = monitor_from_args();
                 let idx = arg.or_else(|| load_monitor(&handle)).unwrap_or(usize::MAX);
                 let i = place_on_monitor(&handle, idx);
-                if arg.is_some() {
+                if arg.is_some() || load_monitor(&handle).is_none() {
                     save_monitor(&handle, i);
                 }
                 let _ = w.set_ignore_cursor_events(true);
@@ -492,6 +594,8 @@ fn main() {
             audio::start(handle.clone());
             #[cfg(windows)]
             media::start(handle.clone());
+            #[cfg(windows)]
+            notify::start(handle.clone());
             hit_thread(handle.clone());
             watch_thread(handle);
             Ok(())

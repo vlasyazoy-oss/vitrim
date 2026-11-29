@@ -2,6 +2,7 @@
 //! Работает с Spotify, браузерами, Яндекс.Музыкой и т.д.
 
 use serde::Serialize;
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use windows::Media::Control::{
@@ -12,6 +13,14 @@ use windows::Media::Control::{
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 #[derive(Serialize, Clone, Default)]
+struct Player {
+    id: String,
+    name: String,
+    title: String,
+    playing: bool,
+}
+
+#[derive(Serialize, Clone, Default)]
 struct Media {
     present: bool,
     playing: bool,
@@ -19,6 +28,8 @@ struct Media {
     artist: String,
     /// Обложка как data URL — отправляется, пока не получена для текущего трека.
     art: Option<String>,
+    /// Откуда обложка: "player" или "web" (поиск по названию).
+    art_src: String,
     /// Ключ трека.
     key: String,
     /// Позиция и длительность в секундах; pos_at — когда плеер сообщил позицию (unix, сек).
@@ -26,10 +37,68 @@ struct Media {
     dur: f64,
     pos_at: f64,
     can_seek: bool,
+    /// Все плееры, которые сейчас есть в системе, и выбранный.
+    players: Vec<Player>,
+    sel: String,
 }
 
 const TICKS: f64 = 10_000_000.0;
 const EPOCH_1601: i64 = 116_444_736_000_000_000;
+
+/// Плеер, выбранный в острове (id приложения); пусто — как решит Windows.
+static SEL: Mutex<String> = Mutex::new(String::new());
+/// Треки, для которых не надо искать обложку в интернете.
+static NO_WEB: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn select(id: String) {
+    *SEL.lock().unwrap() = id;
+}
+
+pub fn no_web_art(key: String) {
+    let mut v = NO_WEB.lock().unwrap();
+    if !v.contains(&key) {
+        v.push(key);
+    }
+}
+
+/// Сам VITRUM (видео в виджете или фоне) — не показываем как плеер.
+fn is_self(id: &str) -> bool {
+    let l = id.to_lowercase();
+    l.contains("vitrum") || l.contains("msedgewebview2") || l.contains("app.vitrum")
+}
+
+fn pretty(id: &str) -> String {
+    let l = id.to_lowercase();
+    for (k, n) in [
+        ("308046b0af4a39cb", "Firefox"),
+        ("firefox", "Firefox"),
+        ("chrome", "Chrome"),
+        ("msedge", "Edge"),
+        ("spotify", "Spotify"),
+        ("telegram", "Telegram"),
+        ("yandex", "Яндекс"),
+        ("opera", "Opera"),
+        ("brave", "Brave"),
+        ("vlc", "VLC"),
+        ("aimp", "AIMP"),
+        ("foobar", "foobar2000"),
+        ("zunemusic", "Медиаплеер"),
+        ("music.ui", "Медиаплеер"),
+        ("itunes", "iTunes"),
+        ("discord", "Discord"),
+        ("deezer", "Deezer"),
+        ("soundcloud", "SoundCloud"),
+        ("vk", "VK"),
+    ] {
+        if l.contains(k) {
+            return n.into();
+        }
+    }
+    let last = id.rsplit(['\\', '/', '!']).next().unwrap_or(id);
+    let last = last.trim_end_matches(".exe").trim_end_matches(".EXE");
+    let last = last.rsplit('.').next().unwrap_or(last);
+    if last.is_empty() { "Плеер".into() } else { last.into() }
+}
 
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
@@ -41,7 +110,7 @@ pub fn start(app: AppHandle) {
         let mut tries = 0u32;
         loop {
             let mut m = read().unwrap_or_default();
-            m.key = format!("{}\u{1}{}", m.title, m.artist);
+            m.key = format!("{}\u{1}{}\u{1}{}", m.sel, m.title, m.artist);
             if m.key != last_key {
                 last_key = m.key.clone();
                 have_art = false;
@@ -51,23 +120,71 @@ pub fn start(app: AppHandle) {
             if m.present && !have_art && tries < 16 {
                 tries += 1;
                 m.art = art().ok().flatten();
+                if m.art.is_some() {
+                    m.art_src = "player".into();
+                }
                 // Плеер не отдал обложку (например, YouTube в Firefox) — ищем её по названию трека в интернете.
-                if m.art.is_none() && tries == 4 {
+                let banned = NO_WEB.lock().unwrap().contains(&m.key);
+                if m.art.is_none() && tries == 4 && !banned {
                     m.art = online_art(&m.title, &m.artist);
+                    if m.art.is_some() {
+                        m.art_src = "web".into();
+                    }
                 }
                 have_art = m.art.is_some();
-                if !have_art {
-                    m.art = None;
-                }
             }
             let _ = app.emit("media", m);
-            std::thread::sleep(Duration::from_millis(1200));
+            std::thread::sleep(Duration::from_millis(1000));
         }
     });
 }
 
+/// Выбранная сессия: та, что выбрали в острове, иначе текущая по мнению Windows, иначе играющая.
 fn session() -> windows::core::Result<Session> {
-    Mgr::RequestAsync()?.get()?.GetCurrentSession()
+    let mgr = Mgr::RequestAsync()?.get()?;
+    let all: Vec<Session> = mgr.GetSessions()?.into_iter().collect();
+    let id = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+    let ok: Vec<&Session> = all.iter().filter(|s| !is_self(&id(s))).collect();
+    let want = SEL.lock().unwrap().clone();
+    if !want.is_empty() {
+        if let Some(s) = ok.iter().find(|s| id(s) == want) {
+            return Ok((*s).clone());
+        }
+    }
+    if let Ok(c) = mgr.GetCurrentSession() {
+        if !is_self(&id(&c)) {
+            return Ok(c);
+        }
+    }
+    let playing = |s: &&&Session| {
+        s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|x| x == Status::Playing).unwrap_or(false)
+    };
+    if let Some(s) = ok.iter().find(playing) {
+        return Ok((*s).clone());
+    }
+    ok.first().map(|s| (*s).clone()).ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(-1)))
+}
+
+fn players() -> Vec<Player> {
+    let mut out = vec![];
+    let Ok(mgr) = Mgr::RequestAsync().and_then(|a| a.get()) else { return out };
+    let Ok(list) = mgr.GetSessions() else { return out };
+    for s in list {
+        let id = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+        if is_self(&id) {
+            continue;
+        }
+        let title = s
+            .TryGetMediaPropertiesAsync()
+            .and_then(|a| a.get())
+            .and_then(|p| p.Title())
+            .map(|h| h.to_string())
+            .unwrap_or_default();
+        let playing =
+            s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|x| x == Status::Playing).unwrap_or(false);
+        out.push(Player { name: pretty(&id), id, title, playing });
+    }
+    out
 }
 
 fn read() -> windows::core::Result<Media> {
@@ -82,6 +199,8 @@ fn read() -> windows::core::Result<Media> {
         title: p.Title()?.to_string(),
         artist: p.Artist()?.to_string(),
         can_seek,
+        sel: s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default(),
+        players: players(),
         ..Default::default()
     };
     if let Ok(t) = s.GetTimelineProperties() {

@@ -3,8 +3,8 @@
 Одна программа (`vitrum.exe`): остров, ambient-обои за значками, плеер, лаунчер Porta и виджеты Fabrica.
 
 ## Скачать
-- [Установщик для Windows (VITRUM_0.5.0_x64-setup.exe)](download/VITRUM_0.5.0_x64-setup.exe)
-- [Портативная версия (zip)](download/VITRUM_0.5.0_windows_portable.zip)
+- [Установщик для Windows (VITRUM_0.6.0_x64-setup.exe)](download/VITRUM_0.6.0_x64-setup.exe)
+- [Портативная версия (zip)](download/VITRUM_0.6.0_windows_portable.zip)
 
 Установщик не подписан: если появится SmartScreen, нажмите «Подробнее → Выполнить в любом случае».
 
