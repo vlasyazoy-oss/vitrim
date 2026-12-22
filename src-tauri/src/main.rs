@@ -265,12 +265,17 @@ fn load_monitor(app: &AppHandle) -> Option<usize> {
             if let Some(i) = mons.iter().position(|m| m.name().map(|n| n.as_str()) == Some(name) && m.position().x == x && m.position().y == y) {
                 return Some(i);
             }
+            // Место надёжнее имени: Windows иногда перенумеровывает мониторы. (0,0) — всегда основной.
+            if (x, y) != (0, 0) {
+                if let Some(i) = mons.iter().position(|m| m.position().x == x && m.position().y == y) {
+                    return Some(i);
+                }
+            }
             if let Some(i) = mons.iter().position(|m| m.name().map(|n| n.as_str()) == Some(name)) {
                 return Some(i);
             }
-            if let Some(i) = mons.iter().position(|m| m.position().x == x && m.position().y == y) {
-                return Some(i);
-            }
+            // Монитор выключен (например, телевизор): пока его нет — на основном, а вернётся — вернёмся и мы.
+            return None;
         }
     }
     idx
@@ -316,6 +321,63 @@ fn place_on_monitor(app: &AppHandle, idx: usize) -> usize {
     i
 }
 
+#[derive(serde::Serialize, Clone)]
+struct MonInfo {
+    name: String,
+    w: u32,
+    h: u32,
+    primary: bool,
+}
+
+#[tauri::command]
+fn monitor_info(app: AppHandle) -> Option<MonInfo> {
+    let w = app.get_webview_window("main")?;
+    let (_, (x, y, mw, mh)) = *app.state::<Mon>().0.lock().unwrap();
+    let mons = w.available_monitors().ok()?;
+    let m = mons.iter().find(|m| m.position().x == x && m.position().y == y)?;
+    let primary = w.primary_monitor().ok().flatten().map(|p| p.position() == m.position()).unwrap_or(false);
+    Some(MonInfo { name: m.name().cloned().unwrap_or_default(), w: mw as u32, h: mh as u32, primary })
+}
+
+fn emit_monitor(app: &AppHandle) {
+    if let Some(i) = monitor_info(app.clone()) {
+        let _ = app.emit("monitor", i);
+    }
+}
+
+/// Телевизор могут выключить, включить или сменить ему разрешение. Возвращаемся на выбранный монитор,
+/// когда он появился; если пропал — переезжаем на основной, не меняя сохранённый выбор.
+/// `pending` — прямоугольник с прошлой проверки: переезжаем, только когда он повторился (Windows успокоилась).
+fn follow_monitor(app: &AppHandle, pending: &mut Option<(i32, i32, i32, i32)>) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let Ok(mons) = w.available_monitors() else { return };
+    if mons.is_empty() {
+        return;
+    }
+    let prim = w.primary_monitor().ok().flatten().and_then(|p| mons.iter().position(|m| m.position() == p.position()));
+    // Запуск с --monitor сохраняет выбор, поэтому файл есть всегда; нет файла — ничего не трогаем.
+    if monitor_file(app).map(|f| !f.exists()).unwrap_or(true) {
+        return;
+    }
+    let Some(want) = load_monitor(app).filter(|i| *i < mons.len()).or(prim) else { return };
+    let m = &mons[want];
+    let rect = (m.position().x, m.position().y, m.size().width as i32, m.size().height as i32);
+    if app.state::<Mon>().0.lock().unwrap().1 == rect {
+        *pending = None;
+        return;
+    }
+    if *pending != Some(rect) {
+        *pending = Some(rect);
+        return;
+    }
+    *pending = None;
+    place_on_monitor(app, want);
+    if app.state::<Wall>().0.load(Ordering::SeqCst) {
+        place_wall(app);
+    }
+    emit_monitor(app);
+}
+
 fn move_to_next_monitor(app: &AppHandle) {
     let Some(w) = app.get_webview_window("main") else { return };
     let n = w.available_monitors().map(|m| m.len()).unwrap_or(1).max(1);
@@ -325,6 +387,7 @@ fn move_to_next_monitor(app: &AppHandle) {
     if app.state::<Wall>().0.load(Ordering::SeqCst) {
         place_wall(app);
     }
+    emit_monitor(app);
 }
 
 // ---------------------------------------------------------------- «живые обои»
@@ -436,9 +499,13 @@ fn watch_thread(app: AppHandle) {
     std::thread::spawn(move || {
         let mut fs_prev = false;
         let mut tick = 0u32;
+        let mut pending = None;
         loop {
             std::thread::sleep(Duration::from_millis(1000));
             tick += 1;
+            if tick % 3 == 0 {
+                follow_monitor(&app, &mut pending);
+            }
             #[cfg(windows)]
             {
                 let mon = app.state::<Mon>().0.lock().unwrap().1;
@@ -540,7 +607,7 @@ fn main() {
         .manage(Net(Mutex::new((sysinfo::Networks::new_with_refreshed_list(), std::time::Instant::now()))))
         .invoke_handler(tauri::generate_handler![
             set_hit_regions, quit_app, media_cmd, media_seek, media_select, media_no_web, search_files, platform, set_layer, wall_active, get_wallpaper,
-            set_autohide, next_monitor, focus_main, list_apps, app_icon, launch_app, system_stats, steam_games, steam_art
+            set_autohide, next_monitor, focus_main, list_apps, app_icon, launch_app, system_stats, steam_games, steam_art, monitor_info
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -555,7 +622,8 @@ fn main() {
                 let arg = monitor_from_args();
                 let idx = arg.or_else(|| load_monitor(&handle)).unwrap_or(usize::MAX);
                 let i = place_on_monitor(&handle, idx);
-                if arg.is_some() || load_monitor(&handle).is_none() {
+                // Файл уже есть, а монитора нет — телевизор просто выключен: выбор не затираем.
+                if arg.is_some() || !monitor_file(&handle).map(|f| f.exists()).unwrap_or(false) {
                     save_monitor(&handle, i);
                 }
                 let _ = w.set_ignore_cursor_events(true);
@@ -570,9 +638,10 @@ fn main() {
             let widgets = MenuItem::with_id(app, "widgets", "Виджеты Fabrica  (Alt+Shift+W)", true, None::<&str>)?;
             let forma = MenuItem::with_id(app, "forma", "Настройки Forma  (Alt+Shift+G)", true, None::<&str>)?;
             let nextmon = MenuItem::with_id(app, "nextmon", "Следующий монитор", true, None::<&str>)?;
+            let tv = MenuItem::with_id(app, "tv", "Подогнать под телевизор…", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&toggle, &porta, &widgets, &forma, &nextmon, &sep, &quit])?;
+            let menu = Menu::with_items(app, &[&toggle, &porta, &widgets, &forma, &nextmon, &tv, &sep, &quit])?;
             let mut tray = TrayIconBuilder::new().tooltip("VITRUM").menu(&menu);
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
@@ -582,6 +651,7 @@ fn main() {
                 "porta" => show_and(app, "open-porta"),
                 "widgets" => show_and(app, "toggle-widgets"),
                 "forma" => show_and(app, "open-forma"),
+                "tv" => show_and(app, "open-tv"),
                 "nextmon" => move_to_next_monitor(app),
                 "quit" => {
                     shutdown(app);
