@@ -327,6 +327,8 @@ struct MonInfo {
     w: u32,
     h: u32,
     primary: bool,
+    /// Высота панели задач внизу этого монитора (физические пиксели).
+    bar: i32,
 }
 
 #[tauri::command]
@@ -336,7 +338,9 @@ fn monitor_info(app: AppHandle) -> Option<MonInfo> {
     let mons = w.available_monitors().ok()?;
     let m = mons.iter().find(|m| m.position().x == x && m.position().y == y)?;
     let primary = w.primary_monitor().ok().flatten().map(|p| p.position() == m.position()).unwrap_or(false);
-    Some(MonInfo { name: m.name().cloned().unwrap_or_default(), w: mw as u32, h: mh as u32, primary })
+    let wa = m.work_area();
+    let bar = (y + mh - (wa.position.y + wa.size.height as i32)).max(0);
+    Some(MonInfo { name: m.name().cloned().unwrap_or_default(), w: mw as u32, h: mh as u32, primary, bar })
 }
 
 fn emit_monitor(app: &AppHandle) {
