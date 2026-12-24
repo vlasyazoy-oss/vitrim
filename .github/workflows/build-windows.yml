@@ -5,6 +5,9 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -34,3 +37,19 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/vitrum.exe
+
+      # Новая версия в tauri.conf.json → новый выпуск. Если выпуск уже есть, шаг ничего не делает.
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if gh release view "v$V" >/dev/null 2>&1; then echo "v$V уже опубликована"; exit 0; fi
+          mkdir out
+          cp src-tauri/target/release/bundle/nsis/VITRUM_${V}_x64-setup.exe out/
+          (cd src-tauri/target/release && 7z a "$GITHUB_WORKSPACE/out/VITRUM_${V}_windows_portable.zip" vitrum.exe)
+          NOTES="docs/releases/$V.md"
+          if [ -f "$NOTES" ]; then N=(--notes-file "$NOTES"); else N=(--generate-notes); fi
+          gh release create "v$V" out/* --target "$GITHUB_SHA" --title "VITRUM $V" "${N[@]}"
