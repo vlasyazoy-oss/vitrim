@@ -14,6 +14,7 @@ const out={
  'icon.svg':tile(C.vaida,main),
  'icon-small.svg':tile(C.vaida,main,{small:true}),
  'mark-on-dark.svg':svg(mark({rim:C.cream,liquid:C.glacies,glass:'#2B3B4B'}),'10 12 80 78'),
+ 'mark-on-vaida.svg':svg(mark(main),'10 12 80 78'),
  'mark-on-light.svg':svg(mark({rim:C.ink,liquid:C.vaida,glass:'#C9DBEA'}),'10 12 80 78'),
  'mark-mono-white.svg':svg(mark({rim:'#fff',liquid:'#fff',glass:'rgba(255,255,255,.38)'}),'10 12 80 78'),
  'mark-mono-black.svg':svg(mark({rim:'#000',liquid:'#000',glass:'rgba(0,0,0,.3)'}),'10 12 80 78'),
