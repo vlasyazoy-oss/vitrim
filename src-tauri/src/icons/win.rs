@@ -54,6 +54,12 @@ impl Env {
             clsid: "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID".into(),
         }
     }
+    /// Куда складываются готовые .ico. Старые .url и desktop.ini хранят путь в кодировке системы,
+    /// поэтому при нелатинском имени пользователя берём общую папку.
+    fn ico(&self) -> PathBuf {
+        let d = self.dir.join("ico");
+        if d.to_string_lossy().is_ascii() { d } else { self.shared.join(id_of(&self.dir.to_string_lossy())) }
+    }
     fn png(&self, id: &str) -> PathBuf {
         self.dir.join("orig").join(format!("{id}.png"))
     }
@@ -298,6 +304,22 @@ fn set_dir(path: &str, ico: &str) -> Result<(), String> {
     // Проводник читает desktop.ini только у папок с этим атрибутом.
     set_attrs(p, attrs(p).unwrap_or(0) | READONLY);
     Ok(())
+}
+
+/// Сообщает Проводнику о прежнем значке папки: просто заменённый desktop.ini он замечает не сразу.
+fn tell_folder(path: &str, loc: &str) {
+    let Some((file, idx)) = loc.rsplit_once(',') else { return };
+    let mut f = wide(file);
+    let mut s = SHFOLDERCUSTOMSETTINGS {
+        dwSize: std::mem::size_of::<SHFOLDERCUSTOMSETTINGS>() as u32,
+        dwMask: FCSM_ICONFILE,
+        pszIconFile: win62::core::PWSTR(f.as_mut_ptr()),
+        iIconIndex: idx.trim().parse().unwrap_or(0),
+        ..Default::default()
+    };
+    unsafe {
+        let _ = SHGetSetFolderCustomSettings(&mut s, PCWSTR(wide(path).as_ptr()), FCS_FORCEWRITE);
+    }
 }
 
 // ---------------------------------------------------------------- реестр (HKCU)
@@ -562,6 +584,8 @@ fn give_back(env: &Env, it: &Item) -> Result<(), String> {
             match it.ini_attr {
                 Some(a) => {
                     let b = std::fs::read(env.bak(&it.id)).map_err(io)?;
+                    tell_folder(&it.path, &it.loc);
+                    set_attrs(&ini, 0);
                     std::fs::write(&ini, b).map_err(io)?;
                     set_attrs(&ini, a);
                 }
@@ -724,7 +748,12 @@ pub fn apply(env: &Env, cfg: Option<Cfg>) -> Result<Info, String> {
                             .map(|(t, im)| {
                                 let mut icos = vec![];
                                 for (p, m) in im {
-                                    let f = if t.public { env.shared.join(format!("{p}.ico")) } else { env.dir.join("ico").join(format!("{p}_{rev}.ico")) };
+                                    let f = match (t.public, t.kind) {
+                                        (true, _) => env.shared.join(format!("{p}.ico")),
+                                        // Проводник запоминает desktop.ini папки, поэтому её путь постоянный.
+                                        (_, Kind::Dir) => env.ico().join(format!("{p}_dir.ico")),
+                                        _ => env.ico().join(format!("{p}_{rev}.ico")),
+                                    };
                                     write_safe(&f, &filter::ico(m, cfg)).ok()?;
                                     icos.push(f);
                                 }
@@ -752,9 +781,12 @@ pub fn apply(env: &Env, cfg: Option<Cfg>) -> Result<Info, String> {
         match put(env, it, &names) {
             Ok(()) => {
                 touched.push(t.path.as_str());
+                if t.kind == Kind::Dir {
+                    fixed.extend(icos.iter().cloned());
+                }
                 // Прежние версии картинки больше никому не нужны.
                 for p in parts(&t.id) {
-                    clean(&env.dir.join("ico"), &format!("{p}_"), &names);
+                    clean(&env.ico(), &format!("{p}_"), &names);
                 }
             }
             Err(_) => failed.push(t.name.clone()),
@@ -805,7 +837,7 @@ pub fn restore(env: &Env, uninstall: bool) -> Result<Info, String> {
         for p in parts(&it.id) {
             let _ = std::fs::remove_file(env.png(&p));
             let _ = std::fs::remove_file(env.shared.join(format!("{p}.ico")));
-            clean(&env.dir.join("ico"), &format!("{p}_"), &[]);
+            clean(&env.ico(), &format!("{p}_"), &[]);
         }
         let _ = std::fs::remove_file(env.bak(&it.id));
     }

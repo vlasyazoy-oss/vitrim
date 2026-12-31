@@ -21,7 +21,7 @@ fn dump(name: &str, v: &[u8]) {
 
 #[test]
 fn round_trip() {
-    let root = std::env::temp_dir().join(format!("vitrum-тест-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("vitrum-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (desk, pubd) = (root.join("Рабочий стол"), root.join("Public"));
     std::fs::create_dir_all(desk.join("Папка")).unwrap();
@@ -64,6 +64,7 @@ fn round_trip() {
     unsafe { l.GetArguments(&mut b).unwrap() };
     assert_eq!(text(&b), "readme.txt");
     // Windows действительно показывает нашу картинку: белую и пустую внутри.
+    assert!(!env.dir.to_string_lossy().is_ascii() && env.ico().starts_with(&env.shared));
     for (n, p) in [("ярлык", note.clone()), ("ссылка", url.clone()), ("папка", desk.join("Папка"))] {
         let v = looks(&p);
         dump(&format!("outline {n}"), &v);

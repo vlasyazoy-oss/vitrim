@@ -41,6 +41,11 @@ jobs:
           foreach ($x in @(@($d,'Notepad','notepad.exe'), @($d,'Paint','mspaint.exe'), @($p,'Regedit','..\regedit.exe'), @($p,'Calc','calc.exe'))) {
             $l = $w.CreateShortcut("$($x[0])\$($x[1]).lnk"); $l.TargetPath = "C:\Windows\System32\$($x[2])"; $l.Save() }
           mkdir "$d\Folder" | Out-Null
+          mkdir "$d\Own" | Out-Null
+          Set-Content "$d\Own\desktop.ini" "[.ShellClassInfo]`r`nIconResource=C:\Windows\System32\shell32.dll,43"
+          attrib +h +s "$d\Own\desktop.ini"; attrib +r "$d\Own"
+          Add-Type -Namespace W -Name S -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
+          [W.S]::SHChangeNotify(0x8000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
           Shot 0_before
           foreach ($s in 'outline','neon','glass','restore') {
             $env:ICON_STEP = $s
