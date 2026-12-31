@@ -1,0 +1,56 @@
+name: Icons test
+on:
+  push:
+    branches: [custom-icons]
+jobs:
+  t:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+      - name: tests
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          mkdir D:\out | Out-Null
+          $env:ICON_OUT = "D:\out"
+          cargo test icons
+          if ($LASTEXITCODE) { exit 1 }
+      - name: real desktop
+        if: always()
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($n) {
+            Start-Sleep 5
+            (New-Object -ComObject Shell.Application).MinimizeAll()
+            Start-Sleep 2
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size)
+            $m.Save("D:\out\desk_$n.png")
+          }
+          Get-Process explorer -ErrorAction SilentlyContinue | Format-Table Id, SessionId
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
+          $w = New-Object -ComObject WScript.Shell
+          $d = [Environment]::GetFolderPath('Desktop'); $p = [Environment]::GetFolderPath('CommonDesktopDirectory')
+          foreach ($x in @(@($d,'Notepad','notepad.exe'), @($d,'Paint','mspaint.exe'), @($p,'Regedit','..\regedit.exe'), @($p,'Calc','calc.exe'))) {
+            $l = $w.CreateShortcut("$($x[0])\$($x[1]).lnk"); $l.TargetPath = "C:\Windows\System32\$($x[2])"; $l.Save() }
+          mkdir "$d\Folder" | Out-Null
+          Shot 0_before
+          foreach ($s in 'outline','neon','glass','restore') {
+            $env:ICON_STEP = $s
+            cargo test icons::win::tests::real_desktop -- --ignored --nocapture
+            if ($LASTEXITCODE) { $bad = 1 }
+            Shot $s
+          }
+          if ($bad) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: icons-out
+          path: D:\out

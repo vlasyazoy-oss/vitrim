@@ -4427,6 +4427,7 @@ version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "cpal",
+ "png",
  "realfft",
  "serde",
  "serde_json",

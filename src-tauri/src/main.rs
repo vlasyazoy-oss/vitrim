@@ -3,6 +3,7 @@
 mod audio;
 #[cfg(windows)]
 mod desktop;
+mod icons;
 mod launcher;
 mod steam;
 #[cfg(windows)]
@@ -191,6 +192,31 @@ async fn app_icon(path: String) -> Option<String> {
 #[tauri::command]
 fn launch_app(path: String, verb: Option<String>) -> Result<(), String> {
     launcher::launch(&path, verb.as_deref().unwrap_or("open"))
+}
+
+#[tauri::command]
+async fn icons_info() -> icons::Info {
+    icons::info()
+}
+
+#[tauri::command]
+async fn icons_preview(cfgs: Vec<icons::filter::Cfg>, n: usize) -> Vec<icons::Shown> {
+    icons::preview(&cfgs, n)
+}
+
+#[tauri::command]
+async fn icons_apply(cfg: icons::filter::Cfg) -> Result<icons::Info, String> {
+    icons::apply(cfg)
+}
+
+#[tauri::command]
+async fn icons_public() -> Result<icons::Info, String> {
+    icons::apply_public()
+}
+
+#[tauri::command]
+async fn icons_restore() -> Result<icons::Info, String> {
+    icons::restore()
 }
 
 #[tauri::command]
@@ -572,6 +598,9 @@ fn show_and(app: &AppHandle, ev: &str) {
 }
 
 fn main() {
+    if icons::cli() {
+        return;
+    }
     use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
     let sc_porta = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyP);
     let sc_widgets = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyW);
@@ -611,7 +640,8 @@ fn main() {
         .manage(Net(Mutex::new((sysinfo::Networks::new_with_refreshed_list(), std::time::Instant::now()))))
         .invoke_handler(tauri::generate_handler![
             set_hit_regions, quit_app, media_cmd, media_seek, media_select, media_no_web, search_files, platform, set_layer, wall_active, get_wallpaper,
-            set_autohide, next_monitor, focus_main, list_apps, app_icon, launch_app, system_stats, steam_games, steam_art, monitor_info
+            set_autohide, next_monitor, focus_main, list_apps, app_icon, launch_app, system_stats, steam_games, steam_art, monitor_info,
+            icons_info, icons_preview, icons_apply, icons_public, icons_restore
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -670,6 +700,7 @@ fn main() {
             media::start(handle.clone());
             #[cfg(windows)]
             notify::start(handle.clone());
+            icons::start();
             hit_thread(handle.clone());
             watch_thread(handle);
             Ok(())
