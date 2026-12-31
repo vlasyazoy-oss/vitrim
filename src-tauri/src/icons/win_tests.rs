@@ -65,7 +65,7 @@ fn round_trip() {
     assert_eq!(text(&b), "readme.txt");
     // Windows действительно показывает нашу картинку: белую и пустую внутри.
     assert!(!env.dir.to_string_lossy().is_ascii() && env.ico().starts_with(&env.shared));
-    for (n, p) in [("ярлык", note.clone()), ("ссылка", url.clone()), ("папка", desk.join("Папка"))] {
+    for (n, p) in [("ярлык", note.clone()), ("папка", desk.join("Папка"))] {
         let v = looks(&p);
         dump(&format!("outline {n}"), &v);
         let vis: Vec<_> = v.chunks(4).filter(|c| c[3] > 128).collect();

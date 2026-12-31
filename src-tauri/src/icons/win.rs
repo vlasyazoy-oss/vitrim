@@ -290,6 +290,7 @@ fn set_dir(path: &str, ico: &str) -> Result<(), String> {
     let ini = p.join("desktop.ini");
     let old = attrs(&ini);
     if let Some(a) = old {
+        tell_folder(path, &format!("{ico},0"));
         set_attrs(&ini, a & !(HIDDEN | SYSTEM | READONLY));
         let r = ini_set(&ini.to_string_lossy(), w!(".ShellClassInfo"), w!("IconResource"), Some(&format!("{ico},0")));
         set_attrs(&ini, a | HIDDEN | SYSTEM);
@@ -615,18 +616,18 @@ fn give_back(env: &Env, it: &Item) -> Result<(), String> {
 }
 
 /// Просит Проводник перечитать значки.
-fn refresh<'a>(paths: impl Iterator<Item = &'a str>, fixed: &[PathBuf]) {
+fn refresh<'a>(paths: impl Iterator<Item = &'a str>, stale: &[(String, i32)]) {
     unsafe {
         for p in paths {
             let w = wide(p);
             SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(w.as_ptr() as _), None);
         }
-        // У общих ярлыков путь к картинке не меняется, поэтому сбрасываем её в кэше.
-        for f in fixed {
+        // Картинки, которые Проводник ещё помнит: по постоянному пути или с прошлого вида значка.
+        for (f, n) in stale {
             let w = wide(f);
-            let i = Shell_GetCachedImageIndexW(PCWSTR(w.as_ptr()), 0, 0);
+            let i = Shell_GetCachedImageIndexW(PCWSTR(w.as_ptr()), *n, 0);
             if i >= 0 {
-                SHUpdateImageW(PCWSTR(w.as_ptr()), 0, 0, i);
+                SHUpdateImageW(PCWSTR(w.as_ptr()), *n, 0, i);
             }
         }
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
@@ -731,7 +732,7 @@ pub fn apply(env: &Env, cfg: Option<Cfg>) -> Result<Info, String> {
     store(env, &st)?;
 
     let rev = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let mut fixed = vec![];
+    let mut stale: Vec<(String, i32)> = vec![];
     let made: Vec<_> = {
         // Рисуем в несколько потоков: значков на столе бывает и сотня.
         let jobs: Vec<(&&Target, Vec<(String, Vec<u8>)>)> = todo
@@ -774,15 +775,18 @@ pub fn apply(env: &Env, cfg: Option<Cfg>) -> Result<Info, String> {
             continue;
         };
         if t.public {
-            fixed.extend(icos);
+            stale.extend(icos.iter().map(|p| (p.to_string_lossy().to_string(), 0)));
             continue;
         }
         let names: Vec<String> = icos.iter().map(|p| p.to_string_lossy().to_string()).collect();
+        if t.kind == Kind::Url {
+            stale.extend(get_loc(env, t.kind, &t.path).ok().filter(|l| !l.0.is_empty()));
+        }
         match put(env, it, &names) {
             Ok(()) => {
                 touched.push(t.path.as_str());
                 if t.kind == Kind::Dir {
-                    fixed.extend(icos.iter().cloned());
+                    stale.push((names[0].clone(), 0));
                 }
                 // Прежние версии картинки больше никому не нужны.
                 for p in parts(&t.id) {
@@ -792,7 +796,7 @@ pub fn apply(env: &Env, cfg: Option<Cfg>) -> Result<Info, String> {
             Err(_) => failed.push(t.name.clone()),
         }
     }
-    refresh(touched.into_iter(), &fixed);
+    refresh(touched.into_iter(), &stale);
     Ok(summary(env, &st, failed))
 }
 
@@ -825,9 +829,12 @@ pub fn restore(env: &Env, uninstall: bool) -> Result<Info, String> {
     }
     let _g = LOCK.lock().unwrap();
     let mut st = load(env);
-    let (mut left, mut failed, mut touched) = (vec![], vec![], vec![]);
+    let (mut left, mut failed, mut touched, mut stale) = (vec![], vec![], vec![], vec![]);
     for it in st.items.drain(..) {
         let name = Path::new(&it.path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        if it.kind == Kind::Url {
+            stale.extend(get_loc(env, it.kind, &it.path).ok().filter(|l| env.ours(&l.0)));
+        }
         if is_ours(env, &it) && (it.public || give_back(env, &it).is_err()) {
             failed.push(name);
             left.push(it);
@@ -843,7 +850,7 @@ pub fn restore(env: &Env, uninstall: bool) -> Result<Info, String> {
     }
     st.items = left;
     store(env, &st)?;
-    refresh(touched.iter().map(|s| s.as_str()), &[]);
+    refresh(touched.iter().map(|s| s.as_str()), &stale);
     Ok(summary(env, &st, failed))
 }
 

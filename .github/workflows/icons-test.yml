@@ -44,6 +44,7 @@ jobs:
           mkdir "$d\Own" | Out-Null
           Set-Content "$d\Own\desktop.ini" "[.ShellClassInfo]`r`nIconResource=C:\Windows\System32\shell32.dll,43"
           attrib +h +s "$d\Own\desktop.ini"; attrib +r "$d\Own"
+          Set-Content "$d\Game.url" "[InternetShortcut]`r`nURL=steam://rungameid/570`r`nIconFile=C:\Windows\System32\shell32.dll`r`nIconIndex=13"
           Add-Type -Namespace W -Name S -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
           [W.S]::SHChangeNotify(0x8000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
           Shot 0_before
