@@ -11,12 +11,19 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
+      - name: tests
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          mkdir D:\out | Out-Null
+          $env:ICON_OUT = "D:\out"
+          cargo test icons
+          if ($LASTEXITCODE) { exit 1 }
       - name: real desktop
         if: always()
         shell: pwsh
         working-directory: src-tauri
         run: |
-          mkdir D:\out | Out-Null
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           function Shot($n) {
             Start-Sleep 5
@@ -38,20 +45,54 @@ jobs:
           Set-Content "$d\Own\desktop.ini" "[.ShellClassInfo]`r`nIconResource=C:\Windows\System32\shell32.dll,43"
           attrib +h +s "$d\Own\desktop.ini"; attrib +r "$d\Own"
           Set-Content "$d\Game.url" "[InternetShortcut]`r`nURL=steam://rungameid/570`r`nIconFile=C:\Windows\System32\shell32.dll`r`nIconIndex=13"
-          $k = 1
-          foreach ($n in 'A','B','C','D','E','F') { Set-Content "$d\$n.url" "[InternetShortcut]`r`nURL=steam://rungameid/$k`r`nIconFile=C:\Windows\System32\shell32.dll`r`nIconIndex=13"; $k++ }
           Add-Type -Namespace W -Name S -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
           [W.S]::SHChangeNotify(0x8000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
           Shot 0_before
-          cargo test icons::win::tests::url_lab -- --ignored --nocapture
-          Shot lab1
-          [W.S]::SHChangeNotify(0x8000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
-          Shot lab2
-          Stop-Process -Name explorer -Force; Start-Sleep 6
-          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 6 }
-          Shot lab3
+          foreach ($s in 'outline','neon','glass','restore') {
+            $env:ICON_STEP = $s
+            cargo test icons::win::tests::real_desktop -- --ignored --nocapture
+            if ($LASTEXITCODE) { $bad = 1 }
+            Shot $s
+          }
+          if ($bad) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: icons-out
           path: D:\out
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+      - run: npm install
+      - run: npx tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/vitrum.exe
+      - name: uninstall puts icons back
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          $w = New-Object -ComObject WScript.Shell
+          $f = [Environment]::GetFolderPath('Desktop') + "\Notepad.lnk"
+          $l = $w.CreateShortcut($f); $l.TargetPath = "C:\Windows\System32\notepad.exe"; $l.Save()
+          $h = (Get-FileHash $f).Hash
+          $env:ICON_STEP = "outline"
+          cargo test icons::win::tests::real_desktop -- --ignored --nocapture
+          "styled: " + $w.CreateShortcut($f).IconLocation
+          if ((Get-FileHash $f).Hash -eq $h) { throw "not styled" }
+          Start-Process -Wait (Get-ChildItem target\release\bundle\nsis\*.exe).FullName /S
+          $d = "$env:LOCALAPPDATA\VITRUM"; dir $d
+          Start-Process -Wait "$d\uninstall.exe" "/S _?=$d"
+          "after: " + $w.CreateShortcut($f).IconLocation
+          if ((Get-FileHash $f).Hash -ne $h) { throw "not restored" }

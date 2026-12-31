@@ -278,6 +278,16 @@ fn set_link(kind: Kind, path: &str, loc: &str, idx: i32) -> Result<(), String> {
             f.Save(PCWSTR(wide(path).as_ptr()), true).map_err(|e| e.message())
         },
         _ => {
+            // Через сам объект ярлыка: правку одного лишь файла Проводник не замечает.
+            unsafe {
+                let _ = (|| {
+                    let l: IShellLinkW = CoCreateInstance(&CLSID_InternetShortcut, None, CLSCTX_INPROC_SERVER)?;
+                    let f: IPersistFile = l.cast()?;
+                    f.Load(PCWSTR(wide(path).as_ptr()), STGM_READWRITE)?;
+                    l.SetIconLocation(PCWSTR(wide(loc).as_ptr()), idx)?;
+                    f.Save(PCWSTR::null(), true)
+                })();
+            }
             let none = loc.is_empty();
             ini_set(path, w!("InternetShortcut"), w!("IconFile"), (!none).then_some(loc))?;
             ini_set(path, w!("InternetShortcut"), w!("IconIndex"), (!none).then_some(idx.to_string().as_str()))
@@ -576,7 +586,12 @@ fn give_back(env: &Env, it: &Item) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
     match it.kind {
         Kind::Lnk | Kind::Url => match std::fs::read(env.bak(&it.id)) {
-            Ok(b) if !b.is_empty() => std::fs::write(&it.path, b).map_err(io),
+            Ok(b) if !b.is_empty() => {
+                if it.kind == Kind::Url {
+                    let _ = set_link(it.kind, &it.path, &it.loc, it.idx);
+                }
+                std::fs::write(&it.path, b).map_err(io)
+            }
             _ => set_link(it.kind, &it.path, &it.loc, it.idx),
         },
         Kind::Dir => {
@@ -620,6 +635,7 @@ fn refresh<'a>(paths: impl Iterator<Item = &'a str>, stale: &[(String, i32)]) {
     unsafe {
         for p in paths {
             let w = wide(p);
+            SHChangeNotify(SHCNE_ATTRIBUTES, SHCNF_PATHW, Some(w.as_ptr() as _), None);
             SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(w.as_ptr() as _), None);
         }
         // Картинки, которые Проводник ещё помнит: по постоянному пути или с прошлого вида значка.
