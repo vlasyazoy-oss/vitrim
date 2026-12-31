@@ -310,6 +310,8 @@ html.tv #icSt{grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}html.t
  <div class="seg" id="scNameRow" style="display:none"><input id="scName" placeholder="Название сцены" maxlength="24" style="flex:1"><button class="btn" id="scOk">Сохранить</button></div>
  <div class="micro sec">Палитра</div><div class="chips" id="chips"></div>
  <div class="cpick"><label><input type="color" id="cAcc">акцент</label><label><input type="color" id="cAcc2">второй</label><label><input type="color" id="cBg">фон</label><button class="btn" id="cApply" style="margin-left:auto">Своя палитра</button></div>
+ <div class="micro sec">Живой фон</div>
+ <label class="ck"><input type="checkbox" id="ckAmb"> Анимация, GIF и видео на фоне</label>
  <div class="micro sec">Режим Aether</div><div class="seg" id="modes"></div>
  <div class="micro sec">Поле</div><div class="seg"><button class="btn" id="pickField">Выделить область</button><button class="btn" id="fullField">Весь экран</button></div>
  <div class="micro sec">Остров</div>
@@ -428,7 +430,7 @@ const ic=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
 const hx=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)),rgba=(h,a)=>{const[r,g,b]=hx(h);return`rgba(${r},${g},${b},${a})`};
 const PAL={glacies:{n:'Glacies',bg1:'#060A11',bg2:'#10202F',acc:'#9CC4E8',acc2:'#4E7BA6',hi:'#EAF3FB'},aurum:{n:'Aurum',bg1:'#0C0A08',bg2:'#262014',acc:'#D8B67E',acc2:'#8A6A3A',hi:'#FBF1DE'},salvia:{n:'Salvia',bg1:'#070C0B',bg2:'#14271F',acc:'#9FC8B3',acc2:'#4C7E69',hi:'#E8F5EE'},vesper:{n:'Vesper',bg1:'#0A0911',bg2:'#1F1932',acc:'#B9A8E0',acc2:'#6A58A0',hi:'#F0EBFA'},pelagus:{n:'Pelagus',bg1:'#030B1E',bg2:'#0A2F66',acc:'#8DB4FF',acc2:'#3B66C4',hi:'#EAF1FF'},isatis:{n:'Isatis — римская синяя краска',bg1:'#050C14',bg2:'#123A5E',acc:'#B4D3EC',acc2:'#275A8C',hi:'#F4F1EA'},cover:{n:'Из обложки трека',bg1:'#060A11',bg2:'#10202F',acc:'#9CC4E8',acc2:'#4E7BA6',hi:'#EAF3FB'},custom:{n:'Своя палитра',bg1:'#05070c',bg2:'#141a2a',acc:'#E8A0B4',acc2:'#7A4B8C',hi:'#FFF0F5'},chronos:{n:'Chronos — по времени суток',bg1:'#060A11',bg2:'#10202F',acc:'#9CC4E8',acc2:'#4E7BA6',hi:'#EAF3FB'}};
 const MODES={ondae:'Ondae · шёлк и волны',pulvis:'Pulvis · световая пыль',vitrum:'Vitrum · живое стекло',gelu:'Gelu · желе',metallum:'Metallum · металл',nebula:'Nebula · космический туман',tubus:'Tubus · кинескоп (1999)'};
-const DEF={pal:'glacies',mode:'ondae',trans:35,blur:26,round:100,sens:100,speed:100,dens:100,clockPos:'island',bgop:55,field:null,layer:'desktop',wallBg:'windows',autohide:true,widgetsOn:true,widgets:[],wallSound:false,wallVol:60,bgBeat:0,tvs:{},tvAsked:{},mon:''};
+const DEF={pal:'glacies',mode:'ondae',trans:35,blur:26,round:100,sens:100,speed:100,dens:100,clockPos:'island',ambient:true,bgop:55,field:null,layer:'desktop',wallBg:'windows',autohide:true,widgetsOn:true,widgets:[],wallSound:false,wallVol:60,bgBeat:0,tvs:{},tvAsked:{},mon:''};
 let S=Object.assign({},DEF);
 try{const j=JSON.parse(localStorage.getItem('vitrum.s')||'null');if(j)S=Object.assign(S,j)}catch(e){}
 if(!S.v3){S.v3=1;if(S.pal==='glacies')S.pal='cover'}
@@ -453,6 +455,8 @@ function stageCalc(){const t=tvGet(),w=innerWidth,h=innerHeight,st=$('stage').st
  if(!$('tvCal').classList.contains('open')){const m=Date.now()/60000,a=h/480*4;OX+=Math.round(Math.sin(m*.9)*a);OY+=Math.round(Math.sin(m*.61+1)*a)}
  st.setProperty('--dockb',Math.max(VH*.03,(taskbar-(h-OY-uh))/SY+6)+'px');de.dataset.dock=t.dock;st.width=VW+'px';st.height=VH+'px';st.transform=`translate(${OX}px,${OY}px) scale(${SX},${SY})`;
  st.setProperty('--ox',OX/SX+'px');st.setProperty('--oy',OY/SY+'px');st.setProperty('--rw',w/SX+'px');st.setProperty('--rh',h/SY+'px')}
+// Живой фон выключен — на столе обычные обои Windows, а остров, часы и виджеты остаются.
+const wallKind=()=>S.ambient?S.wallBg:'windows';
 let wallOn=false,paused=false,remoteApply=false;
 const save=()=>{try{localStorage.setItem('vitrum.s',JSON.stringify(S))}catch(e){}if(NATIVE&&ROLE==='main'&&!remoteApply)TAURI.event.emit('vitrum-settings',{from:ROLE,S}).catch(()=>{})};
 if(NATIVE&&!S.field)S.field={x:.2,y:.56,w:.6,h:.38};
@@ -572,10 +576,11 @@ setInterval(clock,1000);clock();
 function applyPal(){const p=PAL[S.pal];const r=document.documentElement.style;r.setProperty('--acc',p.acc);r.setProperty('--acc2',p.acc2);r.setProperty('--hi',p.hi);r.setProperty('--bg1',p.bg1);r.setProperty('--bg2',p.bg2);document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('sel',c.dataset.k===S.pal))}
 function applySettings(){stageCalc();resize();tvUI();const r=document.documentElement.style;r.setProperty('--r',S.round/100);r.setProperty('--blur',S.blur+'px');
  [['trans','%'],['blur','px'],['round','%'],['sens','%'],['speed','%'],['dens','%'],['bgop','%'],['bgBeat','%']].forEach(([k,u])=>{$(k).value=S[k];$('v_'+k).textContent=S[k]+u});
- $('bgimg').style.opacity=$('bgimg').dataset.on?S.bgop/100:0;$('clockPos').value=S.clockPos;document.querySelectorAll('#modes .btn').forEach(b=>b.classList.toggle('on',b.dataset.k===S.mode));setState(state);layoutField();save()}
+ $('bgimg').style.opacity=$('bgimg').dataset.on?S.bgop/100:0;$('clockPos').value=S.clockPos;$('ckAmb').checked=!!S.ambient;document.querySelectorAll('#modes .btn').forEach(b=>b.classList.toggle('on',b.dataset.k===S.mode));setState(state);layoutField();save()}
 Object.keys(PAL).forEach(k=>{const c=document.createElement('div');c.className='chip';c.dataset.k=k;c.title=PAL[k].n;c.style.background=`linear-gradient(145deg,${PAL[k].acc},${PAL[k].acc2})`;c.onclick=()=>{S.pal=k;applyPal();save()};$('chips').appendChild(c)});
-Object.keys(MODES).forEach(k=>{const b=document.createElement('button');b.className='btn';b.dataset.k=k;b.textContent=MODES[k];b.onclick=()=>{S.mode=k;applySettings()};$('modes').appendChild(b)});
+Object.keys(MODES).forEach(k=>{const b=document.createElement('button');b.className='btn';b.dataset.k=k;b.textContent=MODES[k];b.onclick=()=>{S.mode=k;S.ambient=true;applySettings()};$('modes').appendChild(b)});
 ['trans','blur','round','sens','speed','dens','bgop','bgBeat'].forEach(k=>$(k).oninput=e=>{S[k]=+e.target.value;applySettings()});
+$('ckAmb').onchange=e=>{S.ambient=e.target.checked;applySettings()};
 $('clockPos').onchange=e=>{S.clockPos=e.target.value;applySettings()};
 const IDB={p:null,open(){return this.p||(this.p=new Promise((res,rej)=>{const r=indexedDB.open('vitrum',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
  tx(mode,fn){return this.open().then(db=>new Promise((res,rej)=>{const t=db.transaction('files',mode),st=t.objectStore('files'),q=fn(st);t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error)}))},
@@ -587,11 +592,11 @@ function loadBg(){if(bgRevLoaded===S.bgRev)return;bgRevLoaded=S.bgRev;const bi=$
  if(ROLE==='wall')IDB.get('wallbg').then(v=>{const vid=$('wallvid');if(v&&v.type&&v.type.startsWith('video/')){vid.src=asURL('wallbg',v);vid.dataset.on='1';vid.play().catch(()=>{})}else{vid.removeAttribute('src');delete vid.dataset.on;const u=asURL('wallbg',v);$('wallbg').dataset.custom=u||'';}layoutField()}).catch(()=>{})}
 function shrinkImg(f,max,cb){const im=new Image(),u=URL.createObjectURL(f);im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height)),cv2=document.createElement('canvas');cv2.width=im.width*k;cv2.height=im.height*k;cv2.getContext('2d').drawImage(im,0,0,cv2.width,cv2.height);URL.revokeObjectURL(u);cb(cv2.toDataURL('image/jpeg',.86))};im.src=u}
 $('bgPick').onclick=()=>{imgTarget='field';$('imgIn').click()};
-const bumpBg=()=>{S.bgRev=(S.bgRev||0)+1;bgRevLoaded=-1;save();loadBg()};
+const bumpBg=on=>{if(on!==false)S.ambient=true;S.bgRev=(S.bgRev||0)+1;bgRevLoaded=-1;save();loadBg()};
 $('imgIn').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const gif=/gif$/i.test(f.type);
  const done=v=>{if(imgTarget==='porta'){portaSetBg(v);return}localStorage.removeItem('vitrum.bg');IDB.put('fieldbg',v).then(bumpBg).catch(err=>toast('Не удалось сохранить: '+err))};
  if(gif)done(f);else shrinkImg(f,1920,done)};
-$('bgClear').onclick=()=>{localStorage.removeItem('vitrum.bg');IDB.del('fieldbg').finally(bumpBg)};
+$('bgClear').onclick=()=>{localStorage.removeItem('vitrum.bg');IDB.del('fieldbg').finally(()=>bumpBg(false))};
 $('wallPick').onclick=()=>$('wallIn').click();
 $('wallIn').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(f.size>300e6){toast('Файл больше 300 МБ');return}IDB.put('wallbg',f).then(()=>{S.wallBg='custom';$('wallBg').value='custom';bumpBg();toast('Фон рабочего стола обновлён')}).catch(err=>toast('Не удалось сохранить: '+err))};
 let imgTarget='field';loadBg();
@@ -613,9 +618,9 @@ function layoutField(){const f=$('field'),cb=$('clockBig');if(S.field){const[x,y
 addEventListener('resize',()=>{stageCalc();resize();layoutField()});
 function layoutRole(){const f=$('field'),cb=$('clockBig'),bi=$('bgimg');
  if(S.clockPos==='center'){cb.style.left='0';cb.style.width='100%';cb.style.textAlign='center';cb.style.top=TV?'23cqh':'30cqh';cb.style.fontSize=(TV?Math.min(VH*.36,VW*.27):Math.min(220,VW*.15))+'px'}
- if(ROLE==='main'&&wallOn){f.style.display='none';cb.style.display='none';bi.style.display='none'}else bi.style.display='';
- if(ROLE==='wall'){const wb=$('wallbg'),wv=$('wallvid'),cu=S.wallBg==='custom';wv.style.display=cu&&wv.dataset.on?'block':'none';
-  if(cu&&!wv.dataset.on&&wb.dataset.custom){wb.style.backgroundImage=`url(${wb.dataset.custom})`;wb.style.display='block'}else{if(wb.dataset.win!==undefined)wb.style.backgroundImage=wb.dataset.win;wb.style.display=S.wallBg==='windows'?'block':'none'}
+ if(ROLE==='main'&&wallOn){f.style.display='none';cb.style.display='none';bi.style.display='none'}else bi.style.display=S.ambient?'':'none';if(!S.ambient)f.style.display='none';
+ if(ROLE==='wall'){const wb=$('wallbg'),wv=$('wallvid'),cu=wallKind()==='custom';wv.style.display=cu&&wv.dataset.on?'block':'none';
+  if(cu&&!wv.dataset.on&&wb.dataset.custom){wb.style.backgroundImage=`url(${wb.dataset.custom})`;wb.style.display='block'}else{if(wb.dataset.win!==undefined)wb.style.backgroundImage=wb.dataset.win;wb.style.display=wallKind()==='windows'?'block':'none'}
   wv.muted=!S.wallSound;wv.volume=Math.max(0,Math.min(1,(S.wallVol??60)/100));if(!cu)wv.pause();else if(wv.dataset.on)wv.play().catch(()=>{});if(S.field&&S.field.w>.98&&S.field.h>.98)f.style.display='none'}}
 
 /* ================= RENDER ================= */
@@ -654,7 +659,7 @@ function mask(fr,feather){const[fx,fy,fw,fh]=fr;o.save();o.globalCompositeOperat
 let last=performance.now();
 function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const t=now/1000;smx=lerp(smx,mx,.05);smy=lerp(smy,my,.05);analyse(dt,t);
  const p=PAL[S.pal];if(!NATIVE){c.setTransform(DPR*ASP,0,0,DPR,0,0);c.clearRect(0,0,W,H);bg(p)}const fr=fieldRect(),whole=!S.field;fr[0]/=ASP;fr[2]/=ASP;
- if(NATIVE){const draw=(ROLE==='wall'||!wallOn)&&!paused&&!portaIsOpen();
+ if(NATIVE){const draw=S.ambient&&(ROLE==='wall'||!wallOn)&&!paused&&!portaIsOpen();
   if(draw||!frame.cleared){c.setTransform(DPR*ASP,0,0,DPR,0,0);c.clearRect(0,0,W,H);frame.cleared=!draw}
   if(draw){if(ROLE==='wall'&&S.wallBg==='palette')bg(p);o.setTransform(DPR*ASP,0,0,DPR,0,0);o.globalCompositeOperation='source-over';o.clearRect(0,0,W,H);
   drawMode(o,p,t,dt,fr);mask(fr,Math.min(90,fr[2]*.14,fr[3]*.2));c.drawImage(oc,0,0,W,H)}}
@@ -834,7 +839,7 @@ if(NATIVE){
   const applyLayer=()=>inv('set_layer',{desktop:S.layer==='desktop'}).then(ok=>{const ch=wallOn!==ok;wallOn=ok;if(ch)renderWidgets();if(S.layer==='desktop'&&!ok&&/Windows/.test(navigator.userAgent))toast('Не получилось встроиться под значки — Aether показан поверх окон',5000);layoutField()}).catch(()=>{});
   applyLayer();
   $('layer').value=S.layer;$('layer').onchange=e=>{S.layer=e.target.value;save();applyLayer()};
-  $('wallBg').value=S.wallBg;$('wallBg').onchange=e=>{S.wallBg=e.target.value;applySettings()};
+  $('wallBg').value=S.wallBg;$('wallBg').onchange=e=>{S.wallBg=e.target.value;S.ambient=true;applySettings()};
   $('ckWallSnd').checked=!!S.wallSound;$('wallVol').value=S.wallVol??60;$('ckWallSnd').onchange=e=>{S.wallSound=e.target.checked;save();if(S.wallSound&&S.wallBg!=='custom')toast('Звук будет у видео, выбранного фоном рабочего стола')};$('wallVol').oninput=e=>{S.wallVol=+e.target.value;save()};$('ckHide').checked=S.autohide;inv('set_autohide',{on:S.autohide});$('ckHide').onchange=e=>{S.autohide=e.target.checked;save();inv('set_autohide',{on:S.autohide})};
   inv('plugin:autostart|is_enabled').then(v=>$('ckAuto').checked=!!v).catch(()=>{});
   $('ckAuto').onchange=e=>inv('plugin:autostart|'+(e.target.checked?'enable':'disable')).then(()=>toast(e.target.checked?'VITRUM будет запускаться вместе с Windows':'Автозапуск выключен')).catch(err=>toast('Автозапуск: '+err));
